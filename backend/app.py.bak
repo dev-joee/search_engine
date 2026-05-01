@@ -1,0 +1,110 @@
+# -*- coding: utf-8 -*-
+"""
+app.py - FastAPI Backend for SearchX
+يتصل بقاعدة بيانات Hive ويقوم بالبحث عن الكلمات المفتاحية
+"""
+
+from fastapi import FastAPI, HTTPException, Query
+from fastapi.middleware.cors import CORSMiddleware
+from pyhive import hive
+import uvicorn
+
+app = FastAPI(title="SearchX API")
+
+# إعدادات CORS للسماح لجميع النطاقات بالوصول إلى الـ API
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=["*"],
+    allow_methods=["GET"],
+    allow_headers=["*"],
+)
+
+# دالة للاتصال بـ HiveServer2
+def get_hive_connection():
+    try:
+        # الاتصال بـ Hive على localhost:10000
+        conn = hive.Connection(host="localhost", port=10000, username="hadoop")
+        return conn
+    except Exception as e:
+        print(f"Hive Connection Error: {e}")
+        return None
+
+@app.get("/health")
+async def health_check():
+    """
+    نقطة فحص حالة الاتصال بـ Hive
+    """
+    conn = get_hive_connection()
+    if conn:
+        conn.close()
+        return {"status": "ok", "hive": "connected"}
+    return {"status": "error", "hive": "unavailable"}
+
+@app.get("/search")
+async def search(q: str = Query(None)):
+    """
+    البحث عن الكلمات في الفهرس المقلوب (Inverted Index)
+    """
+    if not q:
+        return []
+
+    # تنظيف وتجزئة البحث إلى كلمات
+    words = q.strip().lower().split()
+    if not words:
+        return []
+
+    conn = get_hive_connection()
+    if not conn:
+        raise HTTPException(status_code=503, detail="HiveServer2 is not running")
+
+    cursor = conn.cursor()
+    
+    try:
+        if len(words) == 1:
+            # حالة البحث عن كلمة واحدة
+            query = f"""
+            SELECT url, frequency 
+            FROM search_engine_db.inverted_index 
+            WHERE word = '{words[0]}' 
+            ORDER BY frequency DESC 
+            LIMIT 50
+            """
+            cursor.execute(query)
+            results = [{"url": row[0], "frequency": row[1], "snippet": ""} for row in cursor.fetchall()]
+            return results
+        else:
+            # حالة البحث عن عدة كلمات (Intersection)
+            # نقوم بالبحث عن كل كلمة على حدة ثم نجد المواقع المشتركة
+            word_results = []
+            for word in words:
+                cursor.execute(f"SELECT url, frequency FROM search_engine_db.inverted_index WHERE word = '{word}'")
+                word_results.append({row[0]: row[1] for row in cursor.fetchall()})
+
+            if not word_results:
+                return []
+
+            # إيجاد التقاطع (URLs الموجودة في جميع الكلمات)
+            common_urls = set(word_results[0].keys())
+            for res in word_results[1:]:
+                common_urls.intersection_update(res.keys())
+
+            # حساب مجموع التكرار لكل URL مشترك
+            final_results = []
+            for url in common_urls:
+                total_freq = sum(res[url] for res in word_results)
+                final_results.append({"url": url, "frequency": total_freq, "snippet": ""})
+
+            # ترتيب النتائج حسب التكرار الأكبر
+            final_results.sort(key=lambda x: x["frequency"], reverse=True)
+            return final_results[:50]
+
+    except Exception as e:
+        print(f"Query Error: {e}")
+        raise HTTPException(status_code=500, detail="Error executing Hive query")
+    finally:
+        cursor.close()
+        conn.close()
+
+if __name__ == "__main__":
+    # تشغيل الـ API على المنفذ 5000
+    uvicorn.run(app, host="0.0.0.0", port=5000)

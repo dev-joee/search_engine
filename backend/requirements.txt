@@ -1,0 +1,8 @@
+fastapi
+uvicorn[standard]
+pyhive
+thrift
+pure-sasl
+thrift-sasl
+python-multipart
+httpx
