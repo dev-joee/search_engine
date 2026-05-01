@@ -42,7 +42,7 @@ Ensure you have the following installed and configured:
 
 ### 1. Clone the repository
 ```bash
-git clone https://github.com/YOUSSEF-ALASKRY-7/big_data_project.git
+git clone git@github.com:dev-joee/search_engine.git
 cd big_data_project
 ```
 
